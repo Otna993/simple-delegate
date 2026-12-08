@@ -1,0 +1,12 @@
+{
+  "name": "simple-delegate",
+  "description": "Delegate: cheaper agent runs with the same results",
+  "owner": { "name": "Otna993", "url": "https://github.com/Otna993" },
+  "plugins": [
+    {
+      "name": "simple-delegate",
+      "source": "./plugins/simple-delegate",
+      "description": "Route each agent operation to the cheapest capable resource: scripts, light or mid-tier subagents, caching and parallel runs, without lowering result quality."
+    }
+  ]
+}

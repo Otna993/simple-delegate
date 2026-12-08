@@ -1,0 +1,12 @@
+{
+  "name": "simple-delegate",
+  "interface": { "displayName": "Simple Delegate" },
+  "plugins": [
+    {
+      "name": "simple-delegate",
+      "source": { "source": "local", "path": "./plugins/simple-delegate" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

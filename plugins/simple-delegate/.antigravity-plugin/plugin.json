@@ -1,0 +1,12 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "simple-delegate",
+  "displayName": "Simple Delegate",
+  "version": "0.1.0",
+  "description": "Route each agent operation to the cheapest capable resource: scripts, light or mid-tier subagents, caching and parallel runs, without lowering result quality.",
+  "author": { "name": "Otna993", "url": "https://github.com/Otna993" },
+  "homepage": "https://github.com/Otna993/simple-delegate",
+  "repository": "https://github.com/Otna993/simple-delegate",
+  "license": "MIT",
+  "keywords": ["tokens", "cost", "subagents", "delegation", "context"]
+}

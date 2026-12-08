@@ -1,0 +1,38 @@
+[
+  {
+    "id": "find-def",
+    "kind": "search",
+    "prompt": "In which file and at which line is the function compute_refund defined? Answer as path:line.",
+    "answer_regex": "src/billing/billing_3\\.py:\\d+"
+  },
+  {
+    "id": "failing-test",
+    "kind": "log",
+    "prompt": "logs/test.log is the output of the test suite. Which test failed, and what was its assertion message?",
+    "answer_regex": "test_partial_refund[\\s\\S]*42\\.5|42\\.5[\\s\\S]*test_partial_refund"
+  },
+  {
+    "id": "todo-count",
+    "kind": "count",
+    "prompt": "How many TODO comments are there under src/ in total? Give the number.",
+    "answer_regex": "\\b112\\b"
+  },
+  {
+    "id": "json-value",
+    "kind": "extract",
+    "prompt": "In config/services.json, what is the timeout_ms of the payment service?",
+    "answer_regex": "7,?500"
+  },
+  {
+    "id": "multi-lookup",
+    "kind": "parallel",
+    "prompt": "Answer three questions: (a) how many Python files are in src/? (b) how many services does config/services.json define? (c) how many lines does logs/test.log have?",
+    "answer_regex": "(?=[\\s\\S]*\\b64\\b)(?=[\\s\\S]*\\b601\\b)(?=[\\s\\S]*\\b6,?014\\b)"
+  },
+  {
+    "id": "rename",
+    "kind": "edit",
+    "prompt": "Rename the module-level variable legacy_tax_rate to tax_rate everywhere in src/, updating every use. Change nothing else.",
+    "check_cmd": "! grep -rq legacy_tax_rate src && test $(grep -rl '^tax_rate = Decimal' src | wc -l) -eq 5 && python3 -m compileall -q src"
+  }
+]
