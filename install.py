@@ -9,23 +9,22 @@ Standard library only.
 """
 import argparse
 import json
-import os
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent
 PLUGIN = REPO / "plugins" / "simple-delegate"
 SKILL = PLUGIN / "skills" / "delegate"
-AGENTS = json.loads((REPO / "src" / "agents.json").read_text())
+AGENTS = json.loads((REPO / "src" / "agents.json").read_text(encoding="utf-8"))
 
 DEFAULT_MODELS = {
     "claude": {1: "haiku", 2: "sonnet"},
     "antigravity": {1: "flash_lite", 2: "flash"},
-    "codex": {1: "gpt-6-luna", 2: None},  # tier 2 inherits unless --tier2 is given
+    "codex": {1: None, 2: None},  # inherit unless explicitly configured
     "opencode": {1: None, 2: None},  # detected from `opencode models`, see detect_opencode()
 }
 
@@ -39,47 +38,50 @@ PATHS = {
 
 PLUGIN_SCRIPT = {
     "claude": "${CLAUDE_PLUGIN_ROOT}/skills/delegate/scripts/delegate.py",
-    # shortcut: Antigravity has no plugin-root variable; this is where `agy plugin install` puts user plugins
-    "antigravity": "~/.gemini/config/plugins/simple-delegate/skills/delegate/scripts/delegate.py",
+    # shortcut: default Antigravity user install only, use a plugin-root variable when available
+    "antigravity": "${HOME}/.gemini/config/plugins/simple-delegate/skills/delegate/scripts/delegate.py",
 }
 
 
 # ---------------------------------------------------------------- renderers
-def yaml_str(s):
-    return json.dumps(s, ensure_ascii=False)  # JSON strings are valid YAML scalars
+def quoted(s):
+    return json.dumps(s, ensure_ascii=False)  # YAML and TOML accept JSON-style strings
 
 
 def render(harness, name, spec, model, script):
     body = spec["prompt"].replace("{SCRIPT}", script) + "\n"
     desc, access = spec["description"], spec["access"]
     if harness == "claude":
-        head = [f"name: {name}", f"description: {yaml_str(desc)}"]
+        head = [f"name: {name}", f"description: {quoted(desc)}"]
         if access != "edit":
             head += ["tools: Read, Grep, Glob, Bash", "disallowedTools: Edit, Write, NotebookEdit"]
         if model:
-            head.append(f"model: {model}")
+            head.append(f"model: {quoted(model)}")
         return f"{name}.md", "---\n" + "\n".join(head) + "\n---\n\n" + body
     if harness == "antigravity":
         tools = ["read_file", "run_command"] + (["edit_file", "write_file"] if access == "edit" else [])
-        head = [f"name: {name}", f"description: {yaml_str(desc)}", "tools:"] + [f"  - {t}" for t in tools]
-        head += ["mainAgent: false", "subagent: true", f"model: {model or 'inherit'}"]
+        head = [f"name: {name}", f"description: {quoted(desc)}", "tools:"] + [f"  - {t}" for t in tools]
+        head += ["mainAgent: false", "subagent: true", f"model: {quoted(model or 'inherit')}"]
         return f"{name}.md", "---\n" + "\n".join(head) + "\n---\n\n" + body
     if harness == "opencode":
-        head = [f"description: {yaml_str(desc)}", "mode: subagent"]
+        head = [f"description: {quoted(desc)}", "mode: subagent"]
         if model:
-            head.append(f"model: {model}")
+            head.append(f"model: {quoted(model)}")
         if access != "edit":
             head += ["permissions:", "  - action: edit", '    resource: "*"', "    effect: deny"]
         return f"{name}.md", "---\n" + "\n".join(head) + "\n---\n\n" + body
     if harness == "codex":
+        if sys.platform == "win32":
+            body += '\nIn Codex Desktop PowerShell, if python3 is unavailable, check for the bundled interpreter ' \
+                    'and use `& "$PSHOME/../../python/python.exe"` when present.\n'
         lines = [
-            f"name = {json.dumps(name.replace('-', '_'))}",
-            f"description = {json.dumps(desc)}",
-            f"developer_instructions = '''\n{body}'''",
-            f"model_reasoning_effort = {json.dumps('low' if spec['tier'] == 1 else 'medium')}",
+            f"name = {quoted(name.replace('-', '_'))}",
+            f"description = {quoted(desc)}",
+            f"developer_instructions = {quoted(body)}",
+            f"model_reasoning_effort = {quoted('low' if spec['tier'] == 1 else 'medium')}",
         ]
         if model:
-            lines.append(f"model = {json.dumps(model)}")
+            lines.append(f"model = {quoted(model)}")
         if access == "read":
             lines.append('sandbox_mode = "read-only"')
         return f"{name.replace('-', '_')}.toml", "\n".join(lines) + "\n"
@@ -104,11 +106,11 @@ def cmd_build(args):
         for fname, content in files:
             path = folder / fname
             if args.check:
-                if not path.exists() or path.read_text() != content:
+                if not path.exists() or path.read_text(encoding="utf-8") != content:
                     stale.append(str(path.relative_to(REPO)))
             else:
                 folder.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
+                path.write_text(content, encoding="utf-8")
                 print(f"wrote {path.relative_to(REPO)}")
     if stale:
         print("out of date, run `python3 install.py build`:\n  " + "\n  ".join(stale))
@@ -120,20 +122,29 @@ def cmd_build(args):
 def detect_opencode():
     """Pick the cheapest-looking model the user's OpenCode actually lists."""
     try:
-        out = subprocess.run(["opencode", "models"], capture_output=True, text=True, timeout=30).stdout
+        out = subprocess.run(["opencode", "models"], capture_output=True, encoding="utf-8",
+                             errors="replace", timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    models = re.findall(r"^\s*([\w.-]+/[\w.:@-]+)", out, re.M)
+    models = re.findall(r"^\s*([\w.-]+/[\w.:@#/-]+)\s*$", out, re.M)
     for hint in ("haiku", "luna", "flash-lite", "flash", "mini", "nano"):
         for m in models:
-            if hint in m.lower():
+            if hint in m.split("/", 1)[1].lower():
                 return m
     return None
 
 
+def skill_files():
+    files = [p for p in sorted(SKILL.rglob("*")) if p.is_file() and "__pycache__" not in p.parts]
+    for required in ("SKILL.md", "scripts/delegate.py"):
+        if SKILL / required not in files:
+            raise FileNotFoundError(f"missing skill file: {SKILL / required}")
+    return files
+
+
 def cmd_install(args):
     target, scope = args.target, args.scope
-    base = Path(args.project).resolve() if scope == "project" else Path.home()
+    base = (Path(args.project).expanduser() if scope == "project" else Path.home()).resolve()
     skills_rel, agents_rel = PATHS[target][scope]
     skill_dest = base / skills_rel / "delegate"
     agents_dest = base / agents_rel
@@ -152,6 +163,15 @@ def cmd_install(args):
         print("already exists (use --force to overwrite):\n  " + "\n  ".join(map(str, clashes)))
         return 1
 
+    updates = {skill_dest / f.relative_to(SKILL): f.read_bytes() for f in skill_files()}
+    updates.update({agents_dest / name: content.encode("utf-8") for name, content in files})
+    for path in updates:
+        if path.resolve() != path or (path.exists() and not path.is_file()):
+            raise OSError(f"refusing linked or non-file destination: {path}")
+        for parent in path.parents:
+            if parent.exists() and not parent.is_dir():
+                raise NotADirectoryError(str(parent))
+
     plan = [f"skill  -> {skill_dest}"] + [f"agent  -> {agents_dest / f}" for f, _ in files]
     print("\n".join(plan))
     for tier in (1, 2):
@@ -159,12 +179,13 @@ def cmd_install(args):
     if args.dry_run:
         return 0
 
-    if skill_dest.exists():
-        shutil.rmtree(skill_dest)
-    shutil.copytree(SKILL, skill_dest, ignore=shutil.ignore_patterns("__pycache__"))
-    agents_dest.mkdir(parents=True, exist_ok=True)
-    for fname, content in files:
-        (agents_dest / fname).write_text(content)
+    # Replace only packaged files, keeping local additions and avoiding truncated updates.
+    for path, data in updates.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            staged = Path(tmp) / "new"
+            staged.write_bytes(data)
+            staged.replace(path)
     print("done")
     return 0
 
@@ -172,11 +193,14 @@ def cmd_install(args):
 # ---------------------------------------------------------------- zip
 def cmd_zip(args):
     out = REPO / "dist" / "delegate-skill.zip"
+    files = skill_files()
     out.parent.mkdir(exist_ok=True)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        for f in sorted(SKILL.rglob("*")):
-            if f.is_file() and "__pycache__" not in f.parts:
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        staged = Path(tmp) / out.name
+        with zipfile.ZipFile(staged, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in files:
                 z.write(f, Path("delegate") / f.relative_to(SKILL))
+        staged.replace(out)
     print(f"wrote {out.relative_to(REPO)}")
     return 0
 
@@ -193,14 +217,19 @@ def main(argv=None):
     p.add_argument("--project", default=".", help="project root for --scope project")
     p.add_argument("--tier1", help="model for scout and runner")
     p.add_argument("--tier2", help="model for worker")
-    p.add_argument("--force", action="store_true")
+    p.add_argument("--force", action="store_true", help="replace bundled files, keep unrelated files")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(fn=cmd_install)
     p = sub.add_parser("zip")
     p.set_defaults(fn=cmd_zip)
     args = ap.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except OSError as exc:
+        print(f"{args.cmd} failed: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

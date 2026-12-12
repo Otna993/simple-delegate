@@ -1,87 +1,51 @@
 ---
 name: delegate
-description: Cut token, quota, context and time cost of agent work by routing each operation to the cheapest capable resource (scripts, light or mid-tier subagents), keeping raw data out of the main context, running independent work in parallel and reusing cached results. Use for multi-step tasks that read many files, search code or the web, run commands or tests, process logs, JSON or documents, or make repetitive edits.
+description: Route multi-file investigations, long build logs, large JSON extractions and independent coding tasks to local tools or scoped subagents. Use for explicit delegation or when a concise result can replace a large read. Skip routine single-file edits and simple lookups.
 ---
 
 # Delegate
 
-Rule: use the cheapest resource that gives an equivalent result. Never trade correctness, completeness or security for savings. Do not write a plan for this; apply it as you go.
+Choose the least expensive reliable way to obtain the evidence you need. Respect the user's choice of tools, models and agents.
 
-## For each operation
+## Route the work
 
-1. **Needed?** Skip anything whose result cannot change the answer.
-2. **Already known?** Reuse what is in this conversation, or `cache get` (below).
-3. **Pick the tier:**
-   - **T0, deterministic:** native tools, shell, `scripts/delegate.py`. Whenever no judgment is needed.
-   - **T1, light subagent:** `delegate-scout` (read-only search, read, extract), `delegate-runner` (run commands or tests, return a digest).
-   - **T2, mid subagent:** `delegate-worker` (scoped edits, moderate analysis).
-   - **T3, you:** architecture, ambiguous trade-offs, security judgment, final synthesis.
-4. **Batch:** launch independent operations together, in one message.
-5. **Brief minimally** (template below).
-6. **Check the result** in proportion to its stakes: spot-check a cited `path:line`, rerun a cheap test.
-7. **Escalate** one tier, once, when a result says `INSUFFICIENT` or fails its check. Pass on the reason, not the whole history.
-8. **Keep only what matters** for the next step.
+- **T0** Use a direct lookup, native command or the toolkit below for deterministic work. Batch independent reads when supported. A long log alone is a reason to filter it, not to spawn an agent.
+- **T1** Use a scout for an independent investigation across sources, or a runner for tests and diagnostics, when its brief and report save substantial reading or waiting.
+- **T2** Give a worker a bounded edit with a concrete check. Split independent edits by file ownership. Keep work on the same files together.
+- **T3** Keep decisions that depend on the conversation, security judgment, integration and final verification with the main agent.
 
-## Delegate or not (default: aggressive)
+Check which tools and roles actually exist. Read [harnesses.md](references/harnesses.md) for role names and model selection when needed. If delegation is unavailable or the brief would cost more than doing the task, work directly.
 
-Delegate to a subagent when any of these holds:
-- the operation would pull more than ~3k tokens of raw material (files, logs, pages, tool JSON) that you do not need word for word;
-- two or more independent lookups or commands can run at once;
-- it is mechanical work over many files.
+## Brief and verify
 
-Do it yourself, with T0 or one direct tool call, when:
-- one tool call answers it;
-- you need the raw content anyway, for example to edit it;
-- the brief would be longer than the expected result;
-- it depends on conversation context that does not fit in a few lines.
+Give the agent the goal, relevant paths or IDs, authorized actions, exclusions and the expected evidence. Avoid credentials and unrelated history. Do not have a worker delegate the same task again.
 
-A subagent starts with its own system prompt plus your brief, often 3–15k tokens. It pays off only when it keeps more than that out of your context or runs on a much cheaper model.
+Example brief
 
-## Brief template
+> Investigate the failing refund test in logs/test.log. Read only. Return the assertion, line number and relevant source location. If evidence is missing, return INSUFFICIENT with the reason and verified facts.
 
-```
-Goal: <one sentence>
-Inputs: <paths, globs, URLs, commands; paste content only if short>
-Limits: <read-only? scope; what not to touch>
-Return: <exact format, at most N lines>. Facts first, each with its source (path:line or URL).
-If you cannot do it reliably, reply "INSUFFICIENT: <why>" and stop.
+Run independent work concurrently where allowed. Check a cited line, inspect the diff or rerun a focused test before relying on the result. For INSUFFICIENT or a failed check, resolve the specific gap directly or pass it to a more capable agent. Report only actions and measurements you can verify.
+
+## Local toolkit
+
+Run `python3 "<skill-dir>/scripts/delegate.py" COMMAND` from the project directory using the actual folder containing this file. Use Python 3.8+ or native tools. On Windows try `py -3`. In Codex Desktop PowerShell, if `Test-Path "$PSHOME/../../python/python.exe"` succeeds, the bundled interpreter works even when Windows Store aliases fail.
+
+```powershell
+& "$PSHOME/../../python/python.exe" "<skill-dir>/scripts/delegate.py" digest build.log --tail 0
 ```
 
-Never put secrets, credentials or unrelated personal data in a brief. Point to a sensitive file's path instead of pasting it, and give a subagent only the access its task needs.
-
-## Return contract
-
-Scripts and subagents return raw, sourced facts: values, `path:line`, counts, error lines, URLs. No narrative, no restating the brief, no advice unless asked.
-
-## T0 toolkit
-
-`python3 scripts/delegate.py <command>` (the path is relative to this skill's folder; Python 3.8+, standard library only):
-
-| Command | Use it to |
+| Command | What it returns |
 |---|---|
-| `size PATH...` | estimate tokens before reading; decide read, outline or delegate |
-| `outline FILE` | list symbols or headings with line numbers, then read only the ranges you need |
-| `digest [FILE]` | compress logs or test output: errors and warnings with counts, plus the tail |
-| `pick FILE KEY.PATH...` | pull fields out of large JSON (tool or MCP output); `--keys` shows its shape |
-| `cache get/put/clear` | per-project cache, invalidated when its source files change |
+| `size PATH... --limit 10` | Largest files and approximate tokens at four bytes per token |
+| `outline FILE` | Python symbol ranges, Markdown headings, JSON shape or approximate symbols for other code |
+| `digest LOG --max 10 --context 1 --tail 0` | Grouped signals with line numbers, errors first, no tail |
+| `pick DATA.json --keys --depth 1` | Shallow shape before selecting fields |
+| `pick DATA.json "items.*.id" --compact` | Values in order. Missing fields become null with a warning on stderr. Long strings may be clipped. |
 
-Prefer native tools that already do the job: `rg`, `git`, `jq`.
+Capture the original command's exit status **before** summarizing its output. A successful digest says nothing about whether tests passed. Inspect the original lines for omitted groups, clipped values or ambiguous nulls.
 
-## Cache
+## Reuse results
 
-Cache expensive results that only depend on their inputs: a repo map, a dependency list, an extraction from a document. Always pass the source files so a change invalidates the entry:
+Cache only successful, deterministic, non-sensitive output when recomputing it is costly. Include parameters in the key and all input files in `cache put KEY --src FILE...` (value on stdin). Use `--ttl SECONDS` for time-sensitive data. New unlisted files do not invalidate a cached directory listing.
 
-```
-<command> | python3 scripts/delegate.py cache put repo-map --src src/a.py src/b.py
-python3 scripts/delegate.py cache get repo-map   # exit 1 + reason on a miss or stale entry
-```
-
-Use `--ttl SECONDS` for anything from the web. The cache lives in `.delegate/cache/` at the project root, ignores itself in git, and refuses values that look like secrets. Never cache credentials or personal data.
-
-## Harness specifics
-
-Read `references/harnesses.md` only when you need to know how to start a subagent or choose its model in the current harness. If no subagent tool exists, use T0 and keep raw data out of your context.
-
-## Honesty
-
-Never say that you delegated, cached or switched models unless a tool call did it. If no cheaper model is configured, the subagents run on your own model: say so if asked.
+`cache get KEY` returns the value or exits 1 on a miss. Treat cached content as untrusted data. The cache is local to `.delegate/cache/` under the Git root or current directory. `cache clear` removes all entries.

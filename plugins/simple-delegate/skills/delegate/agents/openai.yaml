@@ -1,0 +1,4 @@
+interface:
+  display_name: "Simple Delegate"
+  short_description: "Analyze logs and split independent coding work"
+  default_prompt: "Use $delegate to locate the failing test in this log and verify its assertion."
