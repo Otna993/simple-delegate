@@ -277,8 +277,9 @@ def write_entry(path, entry):
 def cmd_cache(args):
     if args.action != "put" and (args.src or args.ttl is not None):
         raise ValueError("--src and --ttl are only valid for cache put")
-    root = Path(project_root(args.root)).resolve()
-    directory = root / ".delegate" / "cache"
+    # Keep the caller's spelling for relative source paths, including Windows 8.3 aliases.
+    root = Path(project_root(args.root))
+    directory = root.resolve() / ".delegate" / "cache"
     if directory.resolve() != directory:
         raise ValueError("refusing a linked cache directory")
     if args.action == "clear":
